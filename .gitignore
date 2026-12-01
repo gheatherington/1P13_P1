@@ -1,0 +1,21 @@
+# Claude Code
+.claude/
+CLAUDE.md
+CLAUDE.local.md
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# Data main.py writes while running (users.csv holds password hashes)
+users.csv
+orders.csv
+
+# macOS / editors
+.DS_Store
+*.swp
+
+# draw.io backup files
+*.bkp
