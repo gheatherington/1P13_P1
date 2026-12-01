@@ -16,19 +16,6 @@ arm = QArmInterface(GRIPPER_IMPLEMENTATION)
 scan_barcode = BarcodeScanner.scan_barcode
 
 
-def pickup_object(position, angle):
-    arm.rotate_gripper(-FULL_GRIPPER_RANGE)
-    arm.set_arm_position(position)
-    sleep(1)
-    arm.rotate_gripper(angle)
-    sleep(1)
-
-    arm.rotate_elbow(-20)
-    arm.set_arm_position(STORAGE_POS)
-    arm.rotate_gripper(-FULL_GRIPPER_RANGE)
-    arm.home()
-
-
 def pos():
     return arm.get_arm_position()  # also prints the position
 
