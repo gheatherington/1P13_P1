@@ -6,6 +6,8 @@ import sys
 
 sys.path.append("../")  # must come before importing Common so Python can find it
 
+from time import sleep
+
 from Common.qarm_interface_wrapper import *
 
 
@@ -20,7 +22,26 @@ main_module.arm = arm
 OBJECTS = main_module.OBJECTS
 STORAGE_POS = main_module.STORAGE_POS
 FULL_GRIPPER_RANGE = main_module.FULL_GRIPPER_RANGE
-pickup_object = main_module.pickup_object
+
+HOLD_POWER = 0.15  # fraction of full power; tune it (0.1 to 0.25)
+
+
+def pickup_object(position, angle):
+    arm.rotate_gripper(-FULL_GRIPPER_RANGE)
+    arm.home()
+    arm.set_arm_position(position)
+    sleep(1)
+    arm.rotate_gripper(angle)
+    arm.gripper_actuator.gripper_motor.backward(HOLD_POWER)  # keep squeezing
+    sleep(1)
+
+    arm.rotate_shoulder(-20)
+    arm.home()
+    arm.set_arm_position(STORAGE_POS)
+
+    arm.gripper_actuator.gripper_motor.stop()  # Stop holding
+    arm.rotate_gripper(-FULL_GRIPPER_RANGE)
+    arm.home()
 
 
 # --- Reading the barcode scanner directly ------------------------------------
@@ -251,7 +272,7 @@ def main():
                 elif inp == "scan":
                     barcode = scan_barcode()
                     print("Scanned: " + repr(barcode))
-                    for obj in [i.lower().strip() for i in barcode.split("\n")]:
+                    for obj in [i.lower().strip() for i in barcode.split()]:
                         if obj not in OBJECTS:
                             print(f"{obj} doesnt exist")
                             continue

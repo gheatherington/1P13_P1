@@ -7,10 +7,10 @@ invoice and saves the order to orders.csv. When the user is finished, it
 prints a summary of all of their orders.
 
 Team Tues-58:
-    Gavin Heatherington, 400664089
-    Srishail Regmi, 400705339
-    Alvin Su, 400696035
-    Nathan Shweihat, 400717295
+    Gavin Heatherington, heatherg, 400664089
+    Srishail Regmi, regmis3, 400705339
+    Alvin Su, sua24, 400696035
+    Nathan Shweihat, shweihan, 400717295
 """
 
 import random
@@ -23,12 +23,13 @@ import bcrypt
 
 sys.path.append("../")
 
-from Common.qarm_interface_wrapper import *
+from Common.qarm_interface_wrapper import BarcodeScanner, QArmInterface
 
 
 ## Constants
 STORAGE_POS = [0.016469658824321953, -0.35458571890150686, 0.2511194405490522]
 FULL_GRIPPER_RANGE = 400
+LIFT_ANGLE = -20
 OBJECTS = {
     "sponge": ([0.5878844379968267, 0.19676607142576236, 0.09644833619012624], 300),
     "bottle": ([0.5792988574997032, 0.12450445528623352, 0.1130888651494068], 300),
@@ -37,12 +38,33 @@ OBJECTS = {
     "witchhat": (
         [0.5888276294892313, -0.07503025707167419, 0.070380693883523255],
         300,
-    ),  # [0.6128642026024061, -0.07337531883501351, 0.089745120066510315] [0.5888276294892313, -0.07503025707167419, 0.085380693883523255]
+    ),
     "bowl": (
         [0.5978642026024061, -0.1400531885501351, 0.050545120066510315],
         300,
-    ),  # [0.5978642026024061, -0.1400531885501351, 0.050545120066510315]
+    ),
 }
+
+PASSWORD_SYMBOLS = [
+    "!",
+    ".",
+    "@",
+    "#",
+    "$",
+    "%",
+    "^",
+    "&",
+    "*",
+    "(",
+    ")",
+    "_",
+    "[",
+    "]",
+]
+
+MIN_DISCOUNT = 5
+MAX_DISCOUNT = 50
+TAX_RATE = 0.13
 
 PRODUCTS_FILE = "products.csv"
 ORDERS_FILE = "orders.csv"
@@ -126,10 +148,15 @@ def lookup_products(products):
     try:
         file = open(PRODUCTS_FILE, "r")
     except FileNotFoundError:
+        print(f"No {PRODUCTS_FILE} exits.")
         open(PRODUCTS_FILE, "w").close()
         file = open(PRODUCTS_FILE, "r")
 
-    product_list = [[], []]  # [0] = names, [1] = prices (same index = same product)
+    product_list = [
+        [],
+        [],
+        [],
+    ]  # [0] = names, [1] = prices (same index = same product), [2] = original name
 
     for line in file:
         line = line.strip()
@@ -138,16 +165,19 @@ def lookup_products(products):
         name, price = line.split(",")
         product_list[0].append(name.strip().lower())
         product_list[1].append(float(price))
+        product_list[2].append(name.strip())
 
     file.close()
 
     return_list = []
 
     for product in products.split():
-        product = product.lower()
-        if product in product_list[0]:
-            price = product_list[1][product_list[0].index(product)]
-            return_list.append([product, price])
+        key = product.lower()
+        if key in product_list[0]:
+            index = product_list[0].index(key)
+            price = product_list[1][index]
+            name = product_list[2][index]
+            return_list.append([name, price])
         else:
             print(f"Warning: {product} not found in {PRODUCTS_FILE}.")
 
@@ -181,7 +211,7 @@ def pickup_object(position, angle):
     arm.rotate_gripper(angle)
     sleep(1)
 
-    arm.rotate_shoulder(-20)
+    arm.rotate_shoulder(LIFT_ANGLE)
     arm.home()
     arm.set_arm_position(STORAGE_POS)
     arm.rotate_gripper(-FULL_GRIPPER_RANGE)
@@ -219,6 +249,42 @@ def pack_products(product_list):
         print(f"{name} was successfully picked up")
 
 
+def read_users(file):
+    """Read every saved account from an open users.csv file.
+
+    Helper for sign_up() and authenticate(), so both read the file the same
+    way. Each line of the file is "userid,hashed_password". Blank lines are
+    skipped.
+
+    Author: Alvin Su
+
+    Parameters:
+        file (file): users.csv, already opened for reading.
+
+    Returns:
+        tuple: two lists, (userids, passwords). userids holds each userid
+        (str) and passwords holds the matching bcrypt hash (str), so the
+        same index in both lists belongs to the same account.
+
+    Outputs:
+        None"""
+    userids = []
+    passwords = []
+
+    for line in file:
+        line = line.strip()
+        # skip empty lines (sign_up() starts each new account on a new line)
+        if line == "":
+            continue
+
+        # user_info[0] is the userid, user_info[1] is the hashed password
+        user_info = line.split(",")
+        userids.append(user_info[0])
+        passwords.append(user_info[1])
+
+    return userids, passwords
+
+
 def sign_up():
     """Create a new user account with a unique userid and a secure password.
 
@@ -243,7 +309,6 @@ def sign_up():
         Adds a line "userid,hashed_password" to users.csv. Prints a message
         if the userid is taken or the password is too weak, and confirms when
         the account is created."""
-    userids = []
 
     try:
         file = open(USERS_FILE, "r")
@@ -251,68 +316,75 @@ def sign_up():
         open(USERS_FILE, "w").close()
         file = open(USERS_FILE, "r")
 
-    for line in file:
-        if line.strip() == "":
-            continue
-        user = line.split(",")
-        userids.append(user[0])
+    userids, _ = read_users(file)
     file.close()
 
-    reject = True
     userid = ""
-    while reject:
-        reject = False
-        userid = input("Enter UserID: ")
-        if userid.strip() == "":
+    while userid == "":
+        userid = input("Enter UserID: ").strip()
+        if userid == "":
             print("UserID cannot be empty.")
-            reject = True
             continue
+
         if "," in userid:
             print("UserID cannot contain commas (',')")
-            reject = True
+            userid = ""
             continue
-        for i in userids:
-            if userid == i:
+
+        for _id in userids:
+            if userid == _id:
                 print(f"{userid} is already taken")
-                reject = True
+                userid = ""
 
-    reject = True
     password = ""
-    while reject == True:
-        reject = False
+    while password == "":
+        length, upper_case, lower_case, digit, special = (
+            False,
+            False,
+            False,
+            False,
+            False,
+        )
         message = "Password has the following issues: "
-        password = input("Enter Password: ")
-        if len(password) < 6:
+
+        pass_input = input("Enter Password: ").strip()
+
+        if len(pass_input) < 6:
             message += "less than 6 characters, "
-            reject = True
-        symbols = ["!", ".", "@", "#", "$", "%", "^", "&", "*", "(", ")", "_", "[", "]"]
-        upper_case, lower_case, digit, special = 0, 0, 0, 0
-        for i in range(len(password)):
-            if password[i].isupper():
-                upper_case += 1
-            if password[i].islower():
-                lower_case += 1
-            if password[i].isdigit():
-                digit += 1
-            for j in symbols:
-                if password[i] == j:
-                    special += 1
+        else:
+            length = True
 
-        if upper_case == 0:
+        for char in pass_input:
+            if not upper_case and char.isupper():
+                upper_case = True
+                continue
+
+            if not lower_case and char.islower():
+                lower_case = True
+                continue
+
+            if not digit and char.isdigit():
+                digit = True
+                continue
+
+            if char in PASSWORD_SYMBOLS:
+                special = True
+
+        if not upper_case:
             message += "missing an uppercase, "
-            reject = True
-        if lower_case == 0:
+        if not lower_case:
             message += "missing a lowercase, "
-            reject = True
-        if special == 0:
+        if not special:
             message += "missing a special symbol, "
-            reject = True
-        if digit == 0:
+        if not digit:
             message += "missing a digit, "
-            reject = True
 
-        if reject:
-            print(message[:-2] + ".")  # remove the last ', '
+        if length and upper_case and lower_case and digit and special:
+            password = pass_input
+            continue
+
+        print(message[:-2] + ".")  # remove the last ', '
+
     hashed_password = bcrypt.hashpw(password.encode("utf-8"), bcrypt.gensalt()).decode(
         "utf-8"
     )
@@ -343,13 +415,13 @@ def authenticate():
     Outputs:
         Printed messages for an invalid userid or password, and a success
         message once logged in."""
-    userids = []
-    passwords = []
 
-    has_account = input("Do You Have An Account (Y/N)? ").lower()
-    while has_account != "y" and has_account != "n":
-        has_account = input("Invalid Input: ").lower()
-    if has_account == "n":
+    has_account = input("Do You Have An Account (y/n)? ").lower().strip()
+    while has_account not in ("y", "yes", "n", "no"):
+        print("Please provide a valid input.")
+        has_account = input("Do You Have An Account (y/n)? ").lower().strip()
+
+    if has_account in ("n", "no"):
         sign_up()
 
     try:
@@ -361,31 +433,31 @@ def authenticate():
         sign_up()
         file = open(USERS_FILE, "r")
 
-    for i in file:
-        if i.strip() == "":
-            continue
-        j = i.split(",")
-        userids.append(j[0])
-        passwords.append(j[1].split("\n")[0])
+    userids, passwords = read_users(file)
     file.close()
 
-    exist = False
-    userid = input("Enter UserID: ")
+    if userids == []:
+        print(
+            "No users have been created yet you must not have an account. Please create an account."
+        )
+        sign_up()
+        file = open(USERS_FILE, "r")
+        userids, passwords = read_users(file)
+        file.close()
 
-    while exist == False:
-        for i in userids:
-            if userid == i:
-                exist = True
-        if exist == True:
-            break
-        userid = input("Invalid UserID: ")
+    userid = input("Enter UserID: ").strip()
+    while userid not in userids:
+        print("Please provide a valid ID for an existing account.")
+        userid = input("Enter UserID: ").strip()
+
     user_index = userids.index(userid)
 
-    password = input("Enter Password: ")
+    password = input("Enter Password: ").strip()
     while not bcrypt.checkpw(
         password.encode("utf-8"), passwords[user_index].encode("utf-8")
     ):
-        password = input("Invalid Password: ")
+        print("Password was incorrect please try again.")
+        password = input("Enter Password: ").strip()
 
     print("Login Successful")
 
@@ -413,27 +485,27 @@ def complete_order(userid, product_list):
     """
 
     # discount is a random whole number percent from 5 to 50
-    discount = random.randint(5, 50)
+    discount = random.randint(MIN_DISCOUNT, MAX_DISCOUNT)
     total = 0
 
     # add up the price of every product, the price is at index 1 of each item
-    for i in product_list:
-        total += i[1]
+    for product in product_list:
+        total += product[1]
     # subtotal is the price before tax and discount
-    subtotal = total
+    subtotal = round(total, 2)
     # tax is 13% of the subtotal
-    tax_amount = 0.13 * subtotal
+    tax_amount = round(TAX_RATE * subtotal, 2)
     # the discount comes off the price after tax has been added
-    discount_amount = (subtotal + tax_amount) * (discount / 100)
+    discount_amount = round((subtotal + tax_amount) * (discount / 100), 2)
     # final price, rounded to 2 decimals since it's money
     total_cost = round(subtotal + tax_amount - discount_amount, 2)
     # "a" so new orders get added to the end instead of erasing old ones
     file = open(ORDERS_FILE, "a")
     # userid and total cost go first on the line
-    file.write(f"{userid}, {total_cost}")
+    file.write(f"{userid}, {total_cost:.2f}")
     # then the name of each product bought
-    for products in product_list:
-        file.write(f", {products[0]}")
+    for product in product_list:
+        file.write(f", {product[0]}")
     # new line so the next order starts on its own line
     file.write("\n")
 
@@ -456,16 +528,15 @@ def complete_order(userid, product_list):
     print(dash)
 
     # one line per product, name on the left and price lined up on the right
-    for products in product_list:
-        print(f"\033[0;30m{products[0]:<27}", end="")
-        print(f"{products[1]:>17.2f}")
+    for product in product_list:
+        print(f"\033[0;30m{product[0]:<27}", end="")
+        print(f"{product[1]:>17.2f}")
 
     print()
 
     # totals section of the receipt
     print(f"{'Subtotal':<26} {subtotal:>17.2f}")
     print(f"{'Tax':<26} {tax_amount:>17.2f}")
-    # TODO (optional): Show the discount as a negative amount (e.g. -9.42) so it reads as money taken off.
     print(f"{'Discount':<26} {discount_amount:>17.2f}")
     print(dash)
     print(f"\033[0;40m{'Total':<26} {total_cost:>17.2f}")
@@ -497,9 +568,8 @@ def customer_summary(userid):
     num_bowl = 0
 
     for line in file:
-        line = line.strip()
-        line = line.split(",")
-        if line[0].strip() == userid:
+        line = line.strip().split(",")
+        if len(line) >= 2 and line[0] == userid:
             total_orders += 1
             total_spent += float(line[1])
 
@@ -518,6 +588,8 @@ def customer_summary(userid):
                     num_witchhat += 1
                 elif item == "bowl":
                     num_bowl += 1
+    file.close()
+
     if total_orders == 0:
         print("No Orders.")
     else:
