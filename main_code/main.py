@@ -31,19 +31,31 @@ STORAGE_POS = [0.016469658824321953, -0.35458571890150686, 0.2511194405490522]
 FULL_GRIPPER_RANGE = 400
 LIFT_ANGLE = -20
 OBJECTS = {
-    "sponge": ([0.5878844379968267, 0.19676607142576236, 0.09644833619012624], 300),
-    "bottle": ([0.5792988574997032, 0.12450445528623352, 0.1130888651494068], 300),
-    "rook": ([0.5792988574997032, 0.06450445528623352, 0.0880888651494068], 300),
-    "d12": ([0.6092988574997032, -0.00050445528623352, 0.0550888651494068], 200),
+    "sponge": (
+        [0.5878844379968267, 0.19676607142576236, 0.09644833619012624],
+        300,
+        False,
+    ),
+    "bottle": (
+        [0.5792988574997032, 0.12450445528623352, 0.1130888651494068],
+        300,
+        False,
+    ),
+    "rook": ([0.5792988574997032, 0.06450445528623352, 0.0880888651494068], 300, False),
+    "d12": ([0.6092988574997032, -0.00050445528623352, 0.0550888651494068], 200, False),
     "witchhat": (
         [0.5888276294892313, -0.07503025707167419, 0.070380693883523255],
         300,
+        False,
     ),
     "bowl": (
         [0.5978642026024061, -0.1400531885501351, 0.050545120066510315],
         300,
+        True,
     ),
 }
+HOLD_POWER = 0.15  # fraction of full power; tune it (0.1 to 0.25)
+
 
 PASSWORD_SYMBOLS = [
     "!",
@@ -184,7 +196,7 @@ def lookup_products(products):
     return return_list
 
 
-def pickup_object(position, angle):
+def pickup_object(position, angle, grip):
     """Move one object from the tray to the shipping container with the Q-Arm.
 
     Opens the gripper, moves to the object, closes the gripper on it, lifts
@@ -209,11 +221,15 @@ def pickup_object(position, angle):
     arm.set_arm_position(position)
     sleep(1)
     arm.rotate_gripper(angle)
+    if grip:
+        arm.gripper_actuator.gripper_motor.backward(HOLD_POWER)  # keep squeezing
     sleep(1)
 
     arm.rotate_shoulder(LIFT_ANGLE)
     arm.home()
     arm.set_arm_position(STORAGE_POS)
+    if grip:
+        arm.gripper_actuator.gripper_motor.stop()  # Stop holding
     arm.rotate_gripper(-FULL_GRIPPER_RANGE)
     arm.home()
 
@@ -244,8 +260,8 @@ def pack_products(product_list):
             print(f"Invalid object: {name}")
             continue
 
-        position, angle = OBJECTS[clean_name]
-        pickup_object(position, angle)
+        position, angle, grip = OBJECTS[clean_name]
+        pickup_object(position, angle, grip)
         print(f"{name} was successfully picked up")
 
 
